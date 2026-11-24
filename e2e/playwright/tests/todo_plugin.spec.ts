@@ -6,35 +6,66 @@
 // - [*] indicates an assertion (e.g. * Check the title)
 // ***************************************************************
 
-import {expect, test} from '@e2e-support/test_fixture';
-import SlashCommandSuggestions from 'support/components/slash_commands';
-import {fillMessage, getTodoBotDMPageURL} from 'support/utils';
+import { test, expect } from "@playwright/test";
+import SlashCommandSuggestions from "support/components/slash_commands";
+import {
+  MattermostContainer,
+  MattermostPlugin,
+  login,
+  logout,
+} from "mattermost-plugin-e2e-test-utils";
 
-export default {
-    connected: () => {
-        test.describe('available commands', () => {
-            test('with just the main command', async ({page, pw}) => {
-
-            const {adminClient, adminUser} = await pw.getAdminClient();
-            if (adminUser === null) {
-                throw new Error('can not get adminUser');
-            }
-            const dmURL = await getTodoBotDMPageURL(adminClient, '', adminUser.id);
-            await page.goto(dmURL, {waitUntil: 'load'});
-
-            const slash = new SlashCommandSuggestions(page.locator('#suggestionList'));
-
-            // # Run incomplete command to trigger help
-            await fillMessage('/todo', page);
-
-            // * Assert suggestions are visible
-            await expect(slash.container).toBeVisible();
-
-            // * Assert help is visible
-            await expect(slash.getItemTitleNth(0)).toHaveText('todo [command]');
-
-            await expect(slash.getItemDescNth(0)).toHaveText('Available commands: list, add, pop, send, settings, help');
-            });
-        });
-    },
+type PluginConfig = {
+  clientId: string;
 };
+
+let mattermost: MattermostContainer;
+let pluginInstance: MattermostPlugin<PluginConfig>;
+
+test.beforeAll(async () => {
+  pluginInstance = new MattermostPlugin<PluginConfig>({
+    pluginId: "com.mattermost.demo-plugin",
+    pluginConfig: {
+      clientId: "client-id",
+    },
+  }).withLocalBinary("./dist");
+
+  mattermost = await new MattermostContainer()
+    .withPlugin(pluginInstance)
+    .withEnv("MM_FILESETTINGS_ENABLEPUBLICLINK", "true")
+    .startWithUserSetup();
+});
+
+test.afterAll(async () => {
+  await mattermost.stop();
+});
+
+test.describe("available commands", () => {
+  test("with just the main command", async ({ page }) => {
+    const url = mattermost.url();
+    await login(page, url, "regularuser", "regularuser");
+
+    const adminClient = await mattermost.getAdminClient();
+
+    const teams = await adminClient.getTeamsForUser(adminClient.userId);
+    const team = teams[0].name;
+
+    await page.goto(`${team}/messages/@todo`, { waitUntil: "load" });
+
+    const slash = new SlashCommandSuggestions(page.locator("#suggestionList"));
+
+    // # Run incomplete command to trigger help
+    await page.getByTestId("post_textbox").fill("/todo");
+
+    await expect(slash.container).toBeVisible();
+
+    // * Assert help is visible
+    await expect(slash.getItemTitleNth(0)).toHaveText("todo [command]");
+
+    await expect(slash.getItemDescNth(0)).toHaveText(
+      "Available commands: list, add, pop, send, settings, help"
+    );
+
+    await logout(page);
+  });
+});
